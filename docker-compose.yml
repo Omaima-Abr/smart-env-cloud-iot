@@ -1,0 +1,53 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    env_file: .env
+    command: sh -c 'rm -f /tmp/passwd /tmp/passwd.tmp && mosquitto_passwd -b -c /tmp/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" && chown mosquitto:mosquitto /tmp/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf'
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    restart: unless-stopped
+
+  objets:
+    build: ./objets
+    env_file: .env
+    environment:
+      MQTT_HOST: mosquitto
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  influxdb:
+    image: influxdb:2
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USER}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD}
+      DOCKER_INFLUXDB_INIT_ORG: campus
+      DOCKER_INFLUXDB_INIT_BUCKET: smart_env
+      DOCKER_INFLUXDB_INIT_RETENTION: 30d
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN}
+    ports:
+      - "127.0.0.1:8086:8086"
+    volumes:
+      - influx-data:/var/lib/influxdb2
+    restart: unless-stopped
+
+  nodered:
+    build: ./node-red
+    env_file: .env
+    depends_on:
+      - mosquitto
+      - influxdb
+    ports:
+      - "127.0.0.1:1880:1880"
+    volumes:
+      - nodered-data:/data
+      - ./node-red/flows.json:/data/flows.json
+      - ./node-red/settings.js:/data/settings.js:ro
+    restart: unless-stopped
+
+volumes:
+  mosquitto-data:
+  nodered-data:
+  influx-data:

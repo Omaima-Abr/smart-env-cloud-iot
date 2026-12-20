@@ -1,0 +1,1129 @@
+[
+  {
+    "id": "tab1",
+    "type": "tab",
+    "label": "Passerelle",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "broker",
+    "type": "mqtt-broker",
+    "name": "Mosquitto",
+    "broker": "mosquitto",
+    "port": "1883",
+    "clientid": "nr-passerelle",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "broker_plateforme",
+    "type": "mqtt-broker",
+    "name": "Mosquitto (nr-plateforme)",
+    "broker": "mosquitto",
+    "port": "1883",
+    "clientid": "nr-plateforme",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "broker_stockage",
+    "type": "mqtt-broker",
+    "name": "Mosquitto (nr-stockage)",
+    "broker": "mosquitto",
+    "port": "1883",
+    "clientid": "nr-stockage",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "broker_application",
+    "type": "mqtt-broker",
+    "name": "Mosquitto (nr-application)",
+    "broker": "mosquitto",
+    "port": "1883",
+    "clientid": "nr-application",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "c1",
+    "type": "comment",
+    "z": "tab1",
+    "name": "1. Mesures : campus -> plateforme",
+    "info": "",
+    "x": 190,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "in_m",
+    "type": "mqtt in",
+    "z": "tab1",
+    "name": "",
+    "topic": "campus/+/mesures",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "broker",
+    "x": 150,
+    "y": 90,
+    "wires": [
+      [
+        "f_m"
+      ]
+    ]
+  },
+  {
+    "id": "f_m",
+    "type": "function",
+    "z": "tab1",
+    "name": "Valider et lisser",
+    "func": "\nconst salle = msg.topic.split(\"/\")[1];\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); }\ncatch (e) { return [null, { payload: { salle, erreur: \"JSON invalide\" } }]; }\n\n// Champs et plages physiquement possibles\nconst limites = { temperature: [-10, 60], humidite: [0, 100], co2: [300, 5000] };\nfor (const [champ, [min, max]] of Object.entries(limites)) {\n    const v = d[champ];\n    if (typeof v !== \"number\" || !isFinite(v) || v < min || v > max) {\n        return [null, { payload: { salle, erreur: \"champ invalide : \" + champ, valeur: v } }];\n    }\n}\n\n// Moyenne glissante sur les 3 dernières mesures (lisse le bruit des capteurs)\nconst histo = flow.get(\"histo_\" + salle) || [];\nhisto.push({ temperature: d.temperature, humidite: d.humidite, co2: d.co2 });\nif (histo.length > 3) histo.shift();\nflow.set(\"histo_\" + salle, histo);\nconst moy = champ => histo.reduce((s, m) => s + m[champ], 0) / histo.length;\n\nreturn [{\n    topic: \"plateforme/\" + salle + \"/mesures\",\n    payload: {\n        id: salle,\n        timestamp: d.timestamp || new Date().toISOString(),\n        temperature: Math.round(moy(\"temperature\") * 10) / 10,\n        humidite: Math.round(moy(\"humidite\") * 10) / 10,\n        co2: Math.round(moy(\"co2\")),\n        brut: { temperature: d.temperature, humidite: d.humidite, co2: d.co2 }\n    }\n}, null];\n",
+    "outputs": 2,
+    "x": 370,
+    "y": 90,
+    "wires": [
+      [
+        "json_m"
+      ],
+      [
+        "f_err"
+      ]
+    ]
+  },
+  {
+    "id": "json_m",
+    "type": "json",
+    "z": "tab1",
+    "name": "",
+    "property": "payload",
+    "action": "str",
+    "pretty": false,
+    "x": 560,
+    "y": 70,
+    "wires": [
+      [
+        "out_m"
+      ]
+    ]
+  },
+  {
+    "id": "out_m",
+    "type": "mqtt out",
+    "z": "tab1",
+    "name": "",
+    "topic": "",
+    "qos": "0",
+    "retain": "false",
+    "broker": "broker",
+    "x": 730,
+    "y": 70,
+    "wires": []
+  },
+  {
+    "id": "c2",
+    "type": "comment",
+    "z": "tab1",
+    "name": "2. Commandes : plateforme -> campus",
+    "info": "",
+    "x": 190,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "in_c",
+    "type": "mqtt in",
+    "z": "tab1",
+    "name": "",
+    "topic": "plateforme/+/ventilation/commande",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker",
+    "x": 190,
+    "y": 230,
+    "wires": [
+      [
+        "f_c"
+      ]
+    ]
+  },
+  {
+    "id": "f_c",
+    "type": "function",
+    "z": "tab1",
+    "name": "Valider la commande",
+    "func": "\nconst salle = msg.topic.split(\"/\")[1];\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); }\ncatch (e) { return [null, { payload: { salle, erreur: \"commande : JSON invalide\" } }]; }\n\nconst salles = [\"salle1\", \"bureau1\", \"labo1\", \"amphi1\"];\nif (!salles.includes(salle)) {\n    return [null, { payload: { salle, erreur: \"salle inconnue\" } }];\n}\nif (d.action !== \"ON\" && d.action !== \"OFF\") {\n    return [null, { payload: { salle, erreur: \"action invalide\", valeur: d.action } }];\n}\n// Message relayé vers l'actionneur : identifiant de la salle, horodatage et valeur\nconst cmd = { id: salle, timestamp: new Date().toISOString(), action: d.action };\nif (d.source) cmd.source = d.source;\nreturn [{ topic: \"campus/\" + salle + \"/ventilation/commande\", payload: cmd }, null];\n",
+    "outputs": 2,
+    "x": 440,
+    "y": 230,
+    "wires": [
+      [
+        "json_c"
+      ],
+      [
+        "f_err"
+      ]
+    ]
+  },
+  {
+    "id": "json_c",
+    "type": "json",
+    "z": "tab1",
+    "name": "",
+    "property": "payload",
+    "action": "str",
+    "pretty": false,
+    "x": 630,
+    "y": 210,
+    "wires": [
+      [
+        "out_c"
+      ]
+    ]
+  },
+  {
+    "id": "out_c",
+    "type": "mqtt out",
+    "z": "tab1",
+    "name": "",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "broker": "broker",
+    "x": 790,
+    "y": 210,
+    "wires": []
+  },
+  {
+    "id": "c3",
+    "type": "comment",
+    "z": "tab1",
+    "name": "3. États : campus -> plateforme",
+    "info": "",
+    "x": 180,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "in_e",
+    "type": "mqtt in",
+    "z": "tab1",
+    "name": "",
+    "topic": "campus/+/ventilation/etat",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker",
+    "x": 180,
+    "y": 370,
+    "wires": [
+      [
+        "f_e"
+      ]
+    ]
+  },
+  {
+    "id": "f_e",
+    "type": "function",
+    "z": "tab1",
+    "name": "Relayer l'état",
+    "func": "\nconst salle = msg.topic.split(\"/\")[1];\nreturn { topic: \"plateforme/\" + salle + \"/ventilation/etat\", payload: msg.payload.toString() };\n",
+    "outputs": 1,
+    "x": 400,
+    "y": 370,
+    "wires": [
+      [
+        "out_e"
+      ]
+    ]
+  },
+  {
+    "id": "out_e",
+    "type": "mqtt out",
+    "z": "tab1",
+    "name": "",
+    "topic": "",
+    "qos": "1",
+    "retain": "true",
+    "broker": "broker",
+    "x": 590,
+    "y": 370,
+    "wires": []
+  },
+  {
+    "id": "c4",
+    "type": "comment",
+    "z": "tab1",
+    "name": "4. Messages rejetés",
+    "info": "",
+    "x": 150,
+    "y": 450,
+    "wires": []
+  },
+  {
+    "id": "f_err",
+    "type": "function",
+    "z": "tab1",
+    "name": "Journaliser l'erreur",
+    "func": "\nmsg.topic = \"plateforme/erreurs\";\nmsg.payload = Object.assign({ timestamp: new Date().toISOString() }, msg.payload);\nreturn msg;\n",
+    "outputs": 1,
+    "x": 400,
+    "y": 500,
+    "wires": [
+      [
+        "json_err"
+      ]
+    ]
+  },
+  {
+    "id": "json_err",
+    "type": "json",
+    "z": "tab1",
+    "name": "",
+    "property": "payload",
+    "action": "str",
+    "pretty": false,
+    "x": 590,
+    "y": 500,
+    "wires": [
+      [
+        "out_err",
+        "dbg_err"
+      ]
+    ]
+  },
+  {
+    "id": "out_err",
+    "type": "mqtt out",
+    "z": "tab1",
+    "name": "",
+    "topic": "",
+    "qos": "0",
+    "retain": "false",
+    "broker": "broker",
+    "x": 760,
+    "y": 480,
+    "wires": []
+  },
+  {
+    "id": "dbg_err",
+    "type": "debug",
+    "z": "tab1",
+    "name": "Erreurs",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 750,
+    "y": 530,
+    "wires": []
+  },
+  {
+    "id": "tab2",
+    "type": "tab",
+    "label": "Plateforme",
+    "disabled": false,
+    "info": "Règles métier : état des salles, régulation, alertes"
+  },
+  {
+    "id": "p_c1",
+    "type": "comment",
+    "z": "tab2",
+    "name": "Règles : état de salle, ventilation automatique, alertes",
+    "info": "",
+    "x": 260,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "p_in_m",
+    "type": "mqtt in",
+    "z": "tab2",
+    "name": "",
+    "topic": "plateforme/+/mesures",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "broker_plateforme",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "p_parse"
+      ]
+    ]
+  },
+  {
+    "id": "p_parse",
+    "type": "function",
+    "z": "tab2",
+    "name": "Lire la mesure",
+    "func": "\ntry { msg.payload = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\nreturn msg;\n",
+    "outputs": 1,
+    "x": 360,
+    "y": 100,
+    "wires": [
+      [
+        "p_regles"
+      ]
+    ]
+  },
+  {
+    "id": "p_regles",
+    "type": "function",
+    "z": "tab2",
+    "name": "Règles",
+    "func": "\n// --- Seuils (voir la conception, partie 1) ---\nconst SEUIL_ON = 1000, SEUIL_OFF = 800, DELAI_RENVOI_MS = 15000;\nconst NIVEAUX = [\"normal\", \"attention\", \"critique\"];\n\nconst m = msg.payload;\nconst salle = m.id;\n\n// Niveau de chaque mesure : 0 = normal, 1 = attention, 2 = critique\nconst niv = {\n    temperature: (m.temperature < 15 || m.temperature > 30) ? 2 : (m.temperature < 18 || m.temperature > 26) ? 1 : 0,\n    humidite:    (m.humidite < 20 || m.humidite > 70) ? 2 : (m.humidite < 30 || m.humidite > 60) ? 1 : 0,\n    co2:         m.co2 > 1500 ? 2 : m.co2 >= 1000 ? 1 : 0\n};\nconst pire = Math.max(niv.temperature, niv.humidite, niv.co2);\nconst etat = NIVEAUX[pire];\nconst causes = Object.keys(niv).filter(k => niv[k] === pire && pire > 0);\n\n// 1) État de la salle\nconst msgEtat = {\n    topic: \"plateforme/\" + salle + \"/etat_salle\",\n    payload: {\n        id: salle, timestamp: m.timestamp, etat: etat, causes: causes,\n        niveaux: { temperature: NIVEAUX[niv.temperature], humidite: NIVEAUX[niv.humidite], co2: NIVEAUX[niv.co2] }\n    }\n};\n\n// 2) Régulation de la ventilation avec hystérésis (ON > 1000 ppm, OFF < 800 ppm)\nlet msgCmd = null;\nconst ventilation = flow.get(\"vent_\" + salle);          // dernier état confirmé par l'actionneur\nconst attente = flow.get(\"attente_\" + salle);           // commande envoyée, pas encore confirmée\nlet action = null;\nconst mode = flow.get(\"mode_\" + salle) || \"auto\";       // \"manuel\" : l'opérateur pilote la ventilation\nif (mode === \"auto\") {\n    if (m.co2 > SEUIL_ON && ventilation !== \"ON\") action = \"ON\";\n    if (m.co2 < SEUIL_OFF && ventilation !== \"OFF\") action = \"OFF\";\n}\nif (action) {\n    const dejaEnvoyee = attente && attente.action === action && (Date.now() - attente.t) < DELAI_RENVOI_MS;\n    if (!dejaEnvoyee) {\n        flow.set(\"attente_\" + salle, { action: action, t: Date.now() });\n        msgCmd = { topic: \"plateforme/\" + salle + \"/ventilation/commande\", payload: { id: salle, timestamp: new Date().toISOString(), action: action, source: \"auto\", co2: m.co2 } };\n    }\n}\n\n// 3) Alertes : seulement aux changements d'état vers/depuis \"critique\"\nlet msgAlerte = null;\nconst precedent = flow.get(\"etat_\" + salle);\nflow.set(\"etat_\" + salle, etat);\nif (etat === \"critique\" && precedent !== \"critique\") {\n    msgAlerte = { topic: \"plateforme/alertes\", payload: {\n        timestamp: m.timestamp, salle: salle, niveau: \"critique\", causes: causes,\n        message: salle + \" : état critique (\" + causes.join(\", \") + \") - CO2 \" + m.co2 + \" ppm, \" + m.temperature + \" °C, \" + m.humidite + \" %\" } };\n} else if (precedent === \"critique\" && etat !== \"critique\") {\n    msgAlerte = { topic: \"plateforme/alertes\", payload: {\n        timestamp: m.timestamp, salle: salle, niveau: \"info\", causes: [],\n        message: salle + \" : retour sous le seuil critique (\" + etat + \")\" } };\n}\nreturn [msgEtat, msgCmd, msgAlerte];\n",
+    "outputs": 3,
+    "x": 540,
+    "y": 100,
+    "wires": [
+      [
+        "p_out_etat"
+      ],
+      [
+        "p_out_cmd"
+      ],
+      [
+        "p_out_alerte",
+        "p_dbg_alerte"
+      ]
+    ]
+  },
+  {
+    "id": "p_out_etat",
+    "type": "mqtt out",
+    "z": "tab2",
+    "name": "état de salle",
+    "topic": "",
+    "qos": "1",
+    "retain": "true",
+    "broker": "broker_plateforme",
+    "x": 760,
+    "y": 70,
+    "wires": []
+  },
+  {
+    "id": "p_out_cmd",
+    "type": "mqtt out",
+    "z": "tab2",
+    "name": "commande",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "broker": "broker_plateforme",
+    "x": 750,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "p_out_alerte",
+    "type": "mqtt out",
+    "z": "tab2",
+    "name": "alertes",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "broker": "broker_plateforme",
+    "x": 750,
+    "y": 170,
+    "wires": []
+  },
+  {
+    "id": "p_dbg_alerte",
+    "type": "debug",
+    "z": "tab2",
+    "name": "Alertes",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 750,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "p_c2",
+    "type": "comment",
+    "z": "tab2",
+    "name": "Suivi de l'état réel des ventilations",
+    "info": "",
+    "x": 200,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "p_in_e",
+    "type": "mqtt in",
+    "z": "tab2",
+    "name": "",
+    "topic": "plateforme/+/ventilation/etat",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker_plateforme",
+    "x": 190,
+    "y": 350,
+    "wires": [
+      [
+        "p_mem"
+      ]
+    ]
+  },
+  {
+    "id": "p_mem",
+    "type": "function",
+    "z": "tab2",
+    "name": "Mémoriser l'état",
+    "func": "\n// Mémorise l'état réel de la ventilation (confirmé par l'actionneur)\nconst salle = msg.topic.split(\"/\")[1];\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\nif (d.etat !== \"ON\" && d.etat !== \"OFF\") return null;\nflow.set(\"vent_\" + salle, d.etat);\nconst attente = flow.get(\"attente_\" + salle);\nif (attente && attente.action === d.etat) flow.set(\"attente_\" + salle, null);\nreturn null;\n",
+    "outputs": 1,
+    "x": 420,
+    "y": 350,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "p_c3",
+    "type": "comment",
+    "z": "tab2",
+    "name": "Mode de chaque salle (auto / manuel)",
+    "info": "",
+    "x": 200,
+    "y": 420,
+    "wires": []
+  },
+  {
+    "id": "p_in_mode",
+    "type": "mqtt in",
+    "z": "tab2",
+    "name": "",
+    "topic": "plateforme/+/mode",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker_plateforme",
+    "x": 180,
+    "y": 470,
+    "wires": [
+      [
+        "p_mode"
+      ]
+    ]
+  },
+  {
+    "id": "p_mode",
+    "type": "function",
+    "z": "tab2",
+    "name": "Mémoriser le mode",
+    "func": "\nconst salle = msg.topic.split(\"/\")[1];\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\nif (d.mode !== \"auto\" && d.mode !== \"manuel\") return null;\nflow.set(\"mode_\" + salle, d.mode);\nreturn null;\n",
+    "outputs": 1,
+    "x": 410,
+    "y": 470,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "tab3",
+    "type": "tab",
+    "label": "Stockage",
+    "disabled": false,
+    "info": "Enregistre dans InfluxDB tout ce que publie la plateforme"
+  },
+  {
+    "id": "s_c1",
+    "type": "comment",
+    "z": "tab3",
+    "name": "Plateforme (MQTT) -> InfluxDB",
+    "info": "",
+    "x": 200,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "s_in",
+    "type": "mqtt in",
+    "z": "tab3",
+    "name": "",
+    "topic": "plateforme/#",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker_stockage",
+    "x": 150,
+    "y": 100,
+    "wires": [
+      [
+        "s_ligne"
+      ]
+    ]
+  },
+  {
+    "id": "s_ligne",
+    "type": "function",
+    "z": "tab3",
+    "name": "Ligne InfluxDB",
+    "func": "\n// Convertit un message MQTT de la plateforme en ligne \"line protocol\" InfluxDB\nconst ORG = \"campus\", BUCKET = \"smart_env\";\nconst parties = msg.topic.split(\"/\");           // [\"plateforme\", salle, type, ...]\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\n\nconst tag = v => String(v === undefined || v === null || v === \"\" ? \"inconnu\" : v).replace(/[ ,=]/g, \"\\\\$&\");\nconst chaine = v => '\"' + String(v).replace(/\\\\/g, \"\\\\\\\\\").replace(/\"/g, '\\\\\"') + '\"';\nconst nombre = v => (typeof v === \"number\" && isFinite(v)) ? String(v) : null;\nconst t = Date.parse(d.timestamp);\nconst secondes = isFinite(t) ? Math.floor(t / 1000) : Math.floor(Date.now() / 1000);\n\nlet ligne = null;\nconst salle = parties[1];\nconst type = parties[2];\nconst NIVEAU = { normal: 0, attention: 1, critique: 2 };\n\nif (parties.length === 3 && type === \"mesures\") {\n    const champs = [\"temperature\", \"humidite\", \"co2\"].map(c => nombre(d[c]) === null ? null : c + \"=\" + nombre(d[c])).filter(x => x);\n    if (champs.length === 3) ligne = \"mesures,salle=\" + tag(salle) + \" \" + champs.join(\",\") + \" \" + secondes;\n} else if (parties.length === 3 && type === \"etat_salle\") {\n    if (d.etat in NIVEAU) ligne = \"etat_salle,salle=\" + tag(salle) + \" etat=\" + chaine(d.etat) + \",niveau=\" + NIVEAU[d.etat] + \"i \" + secondes;\n} else if (parties.length === 4 && type === \"ventilation\" && parties[3] === \"etat\") {\n    if (d.etat === \"ON\" || d.etat === \"OFF\") ligne = \"ventilation,salle=\" + tag(salle) + \" etat=\" + chaine(d.etat) + \",actif=\" + (d.etat === \"ON\" ? 1 : 0) + \"i \" + secondes;\n} else if (parties.length === 4 && type === \"ventilation\" && parties[3] === \"commande\") {\n    if (d.action === \"ON\" || d.action === \"OFF\") {\n        let champs = \"action=\" + chaine(d.action);\n        if (nombre(d.co2) !== null) champs += \",co2=\" + nombre(d.co2);\n        ligne = \"commandes,salle=\" + tag(salle) + \",source=\" + tag(d.source || \"manuel\") + \" \" + champs + \" \" + Math.floor(Date.now() / 1000);\n    }\n} else if (parties.length === 2 && parties[1] === \"alertes\") {\n    if (d.message) ligne = \"alertes,salle=\" + tag(d.salle) + \",niveau=\" + tag(d.niveau) + \" message=\" + chaine(d.message) + \" \" + secondes;\n} else if (parties.length === 2 && parties[1] === \"erreurs\") {\n    if (d.erreur) ligne = \"erreurs,salle=\" + tag(d.salle) + \" erreur=\" + chaine(d.erreur) + \" \" + secondes;\n}\nif (!ligne) return null;\n\nmsg.url = \"http://influxdb:8086/api/v2/write?org=\" + ORG + \"&bucket=\" + BUCKET + \"&precision=s\";\nmsg.method = \"POST\";\nmsg.headers = { \"Authorization\": \"Token \" + env.get(\"INFLUX_TOKEN\"), \"Content-Type\": \"text/plain; charset=utf-8\" };\nmsg.payload = ligne;\nreturn msg;\n",
+    "outputs": 1,
+    "x": 340,
+    "y": 100,
+    "wires": [
+      [
+        "s_http"
+      ]
+    ]
+  },
+  {
+    "id": "s_http",
+    "type": "http request",
+    "z": "tab3",
+    "name": "Écrire dans InfluxDB",
+    "method": "use",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 540,
+    "y": 100,
+    "wires": [
+      [
+        "s_verif"
+      ]
+    ]
+  },
+  {
+    "id": "s_verif",
+    "type": "function",
+    "z": "tab3",
+    "name": "Vérifier l'écriture",
+    "func": "\n// InfluxDB répond 204 quand l'écriture réussit\nif (msg.statusCode !== 204) {\n    node.warn(\"InfluxDB : écriture refusée (\" + msg.statusCode + \") \" + msg.payload);\n}\nreturn null;\n",
+    "outputs": 1,
+    "x": 760,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "tab4",
+    "type": "tab",
+    "label": "Application",
+    "disabled": false,
+    "info": "Tableau de bord (Dashboard 2.0)"
+  },
+  {
+    "id": "d_base",
+    "type": "ui-base",
+    "name": "Smart Environment",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "d_theme",
+    "type": "ui-theme",
+    "name": "Thème",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#0d74ce",
+      "bgPage": "#f4f6f9",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d9d9e0"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "12px",
+      "groupGap": "12px",
+      "groupBorderRadius": "6px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "d_page",
+    "type": "ui-page",
+    "name": "Supervision",
+    "ui": "d_base",
+    "path": "/",
+    "icon": "home",
+    "layout": "grid",
+    "theme": "d_theme",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "sx": "3",
+        "sy": "3",
+        "cx": "3",
+        "cy": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "sx": "6",
+        "sy": "3",
+        "cx": "6",
+        "cy": "3"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "sx": "9",
+        "sy": "3",
+        "cx": "9",
+        "cy": "3"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "sx": "12",
+        "sy": "3",
+        "cx": "12",
+        "cy": "3"
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "d_g_salles",
+    "type": "ui-group",
+    "name": "Salles",
+    "page": "d_page",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "d_g_courbes",
+    "type": "ui-group",
+    "name": "Historique (30 dernières minutes)",
+    "page": "d_page",
+    "width": "12",
+    "height": "1",
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "d_g_alertes",
+    "type": "ui-group",
+    "name": "Dernières alertes",
+    "page": "d_page",
+    "width": "12",
+    "height": "1",
+    "order": 3,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "d_c1",
+    "type": "comment",
+    "z": "tab4",
+    "name": "Données de la plateforme -> cartes des salles",
+    "info": "",
+    "x": 230,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "d_in",
+    "type": "mqtt in",
+    "z": "tab4",
+    "name": "",
+    "topic": "plateforme/+/#",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "broker_application",
+    "x": 150,
+    "y": 120,
+    "wires": [
+      [
+        "d_agreg",
+        "d_courbes",
+        "d_alert_f"
+      ]
+    ]
+  },
+  {
+    "id": "d_agreg",
+    "type": "function",
+    "z": "tab4",
+    "name": "Regrouper par salle",
+    "func": "\n// Regroupe tout ce que l'on sait d'une salle et l'envoie à sa carte\nconst NOMS = { salle1: \"Salle de cours\", bureau1: \"Bureau\", labo1: \"Laboratoire\", amphi1: \"Amphithéâtre\" };\nconst salle = msg.topic.split(\"/\")[1];\nif (!(salle in NOMS)) return null;\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\n\nconst s = flow.get(\"ui_\" + salle) || { id: salle, nom: NOMS[salle], mode: \"auto\" };\nconst sujet = msg.topic.split(\"/\").slice(2).join(\"/\");\nif (sujet === \"mesures\") { s.t = d.temperature; s.h = d.humidite; s.co2 = d.co2; s.heure = String(d.timestamp || \"\").substring(11, 19); }\nelse if (sujet === \"etat_salle\") { s.etat = d.etat; s.niveaux = d.niveaux; }\nelse if (sujet === \"ventilation/etat\") { s.vent = d.etat; }\nelse if (sujet === \"mode\") { s.mode = d.mode === \"manuel\" ? \"manuel\" : \"auto\"; }\nelse return null;\nflow.set(\"ui_\" + salle, s);\n\nconst sorties = [null, null, null, null];\nsorties[Object.keys(NOMS).indexOf(salle)] = { payload: JSON.parse(JSON.stringify(s)) };\nreturn sorties;\n",
+    "outputs": 4,
+    "x": 370,
+    "y": 100,
+    "wires": [
+      [
+        "d_card1"
+      ],
+      [
+        "d_card2"
+      ],
+      [
+        "d_card3"
+      ],
+      [
+        "d_card4"
+      ]
+    ]
+  },
+  {
+    "id": "d_card1",
+    "type": "ui-template",
+    "z": "tab4",
+    "group": "d_g_salles",
+    "name": "Carte salle1",
+    "order": 1,
+    "width": 4,
+    "height": 0,
+    "head": "",
+    "format": "\n<template>\n  <div v-if=\"msg && msg.payload\" style=\"width:100%\">\n    <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px\">\n      <div>\n        <div style=\"font-size:1.2em;font-weight:600\">{{ msg.payload.nom }}</div>\n        <div style=\"opacity:.6;font-size:.8em\">{{ msg.payload.id }} - mesure de {{ msg.payload.heure || '?' }} UTC</div>\n      </div>\n      <v-chip :color=\"couleur(msg.payload.etat)\" label><strong>{{ (msg.payload.etat || 'inconnu').toUpperCase() }}</strong></v-chip>\n    </div>\n    <div style=\"display:flex;gap:8px;margin-bottom:10px\">\n      <div v-for=\"m in mesures()\" :key=\"m.label\" :style=\"{flex:1,border:'1px solid #d9d9e0',borderRadius:'6px',padding:'6px',textAlign:'center',background:fond(m.niveau)}\">\n        <div style=\"font-size:.75em;opacity:.7\">{{ m.label }}</div>\n        <div style=\"font-size:1.3em;font-weight:600\">{{ m.valeur }}</div>\n      </div>\n    </div>\n    <div style=\"margin-bottom:10px\">\n      Ventilation :\n      <v-chip size=\"small\" label :color=\"msg.payload.vent === 'ON' ? 'blue' : 'grey'\"><strong>{{ msg.payload.vent || '?' }}</strong></v-chip>\n      <span style=\"margin-left:8px;opacity:.7;font-size:.85em\">mode {{ msg.payload.mode }}</span>\n    </div>\n    <div style=\"display:flex;gap:6px;flex-wrap:wrap\">\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'auto' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'auto' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'auto'})\">Auto</v-btn>\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'manuel' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'manuel' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'manuel'})\">Manuel</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'ON'})\">Ventilation ON</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'OFF'})\">Ventilation OFF</v-btn>\n    </div>\n  </div>\n  <div v-else style=\"opacity:.6\">En attente des données...</div>\n</template>\n\n<script>\nexport default {\n  methods: {\n    couleur(e) { return e === 'normal' ? 'green' : e === 'attention' ? 'orange' : e === 'critique' ? 'red' : 'grey' },\n    fond(n) { return n === 'critique' ? '#ffebee' : n === 'attention' ? '#fff3e0' : n === 'normal' ? '#e8f5e9' : '#f5f5f5' },\n    mesures() {\n      const p = this.msg.payload, n = p.niveaux || {}\n      const f = v => (v === undefined || v === null) ? '-' : v\n      return [\n        { label: 'Température', valeur: f(p.t) + ' °C', niveau: n.temperature },\n        { label: 'Humidité', valeur: f(p.h) + ' %', niveau: n.humidite },\n        { label: 'CO2', valeur: f(p.co2) + ' ppm', niveau: n.co2 }\n      ]\n    }\n  }\n}\n</script>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 620,
+    "y": 70,
+    "wires": [
+      [
+        "d_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "d_card2",
+    "type": "ui-template",
+    "z": "tab4",
+    "group": "d_g_salles",
+    "name": "Carte bureau1",
+    "order": 2,
+    "width": 4,
+    "height": 0,
+    "head": "",
+    "format": "\n<template>\n  <div v-if=\"msg && msg.payload\" style=\"width:100%\">\n    <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px\">\n      <div>\n        <div style=\"font-size:1.2em;font-weight:600\">{{ msg.payload.nom }}</div>\n        <div style=\"opacity:.6;font-size:.8em\">{{ msg.payload.id }} - mesure de {{ msg.payload.heure || '?' }} UTC</div>\n      </div>\n      <v-chip :color=\"couleur(msg.payload.etat)\" label><strong>{{ (msg.payload.etat || 'inconnu').toUpperCase() }}</strong></v-chip>\n    </div>\n    <div style=\"display:flex;gap:8px;margin-bottom:10px\">\n      <div v-for=\"m in mesures()\" :key=\"m.label\" :style=\"{flex:1,border:'1px solid #d9d9e0',borderRadius:'6px',padding:'6px',textAlign:'center',background:fond(m.niveau)}\">\n        <div style=\"font-size:.75em;opacity:.7\">{{ m.label }}</div>\n        <div style=\"font-size:1.3em;font-weight:600\">{{ m.valeur }}</div>\n      </div>\n    </div>\n    <div style=\"margin-bottom:10px\">\n      Ventilation :\n      <v-chip size=\"small\" label :color=\"msg.payload.vent === 'ON' ? 'blue' : 'grey'\"><strong>{{ msg.payload.vent || '?' }}</strong></v-chip>\n      <span style=\"margin-left:8px;opacity:.7;font-size:.85em\">mode {{ msg.payload.mode }}</span>\n    </div>\n    <div style=\"display:flex;gap:6px;flex-wrap:wrap\">\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'auto' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'auto' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'auto'})\">Auto</v-btn>\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'manuel' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'manuel' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'manuel'})\">Manuel</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'ON'})\">Ventilation ON</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'OFF'})\">Ventilation OFF</v-btn>\n    </div>\n  </div>\n  <div v-else style=\"opacity:.6\">En attente des données...</div>\n</template>\n\n<script>\nexport default {\n  methods: {\n    couleur(e) { return e === 'normal' ? 'green' : e === 'attention' ? 'orange' : e === 'critique' ? 'red' : 'grey' },\n    fond(n) { return n === 'critique' ? '#ffebee' : n === 'attention' ? '#fff3e0' : n === 'normal' ? '#e8f5e9' : '#f5f5f5' },\n    mesures() {\n      const p = this.msg.payload, n = p.niveaux || {}\n      const f = v => (v === undefined || v === null) ? '-' : v\n      return [\n        { label: 'Température', valeur: f(p.t) + ' °C', niveau: n.temperature },\n        { label: 'Humidité', valeur: f(p.h) + ' %', niveau: n.humidite },\n        { label: 'CO2', valeur: f(p.co2) + ' ppm', niveau: n.co2 }\n      ]\n    }\n  }\n}\n</script>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 620,
+    "y": 110,
+    "wires": [
+      [
+        "d_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "d_card3",
+    "type": "ui-template",
+    "z": "tab4",
+    "group": "d_g_salles",
+    "name": "Carte labo1",
+    "order": 3,
+    "width": 4,
+    "height": 0,
+    "head": "",
+    "format": "\n<template>\n  <div v-if=\"msg && msg.payload\" style=\"width:100%\">\n    <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px\">\n      <div>\n        <div style=\"font-size:1.2em;font-weight:600\">{{ msg.payload.nom }}</div>\n        <div style=\"opacity:.6;font-size:.8em\">{{ msg.payload.id }} - mesure de {{ msg.payload.heure || '?' }} UTC</div>\n      </div>\n      <v-chip :color=\"couleur(msg.payload.etat)\" label><strong>{{ (msg.payload.etat || 'inconnu').toUpperCase() }}</strong></v-chip>\n    </div>\n    <div style=\"display:flex;gap:8px;margin-bottom:10px\">\n      <div v-for=\"m in mesures()\" :key=\"m.label\" :style=\"{flex:1,border:'1px solid #d9d9e0',borderRadius:'6px',padding:'6px',textAlign:'center',background:fond(m.niveau)}\">\n        <div style=\"font-size:.75em;opacity:.7\">{{ m.label }}</div>\n        <div style=\"font-size:1.3em;font-weight:600\">{{ m.valeur }}</div>\n      </div>\n    </div>\n    <div style=\"margin-bottom:10px\">\n      Ventilation :\n      <v-chip size=\"small\" label :color=\"msg.payload.vent === 'ON' ? 'blue' : 'grey'\"><strong>{{ msg.payload.vent || '?' }}</strong></v-chip>\n      <span style=\"margin-left:8px;opacity:.7;font-size:.85em\">mode {{ msg.payload.mode }}</span>\n    </div>\n    <div style=\"display:flex;gap:6px;flex-wrap:wrap\">\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'auto' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'auto' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'auto'})\">Auto</v-btn>\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'manuel' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'manuel' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'manuel'})\">Manuel</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'ON'})\">Ventilation ON</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'OFF'})\">Ventilation OFF</v-btn>\n    </div>\n  </div>\n  <div v-else style=\"opacity:.6\">En attente des données...</div>\n</template>\n\n<script>\nexport default {\n  methods: {\n    couleur(e) { return e === 'normal' ? 'green' : e === 'attention' ? 'orange' : e === 'critique' ? 'red' : 'grey' },\n    fond(n) { return n === 'critique' ? '#ffebee' : n === 'attention' ? '#fff3e0' : n === 'normal' ? '#e8f5e9' : '#f5f5f5' },\n    mesures() {\n      const p = this.msg.payload, n = p.niveaux || {}\n      const f = v => (v === undefined || v === null) ? '-' : v\n      return [\n        { label: 'Température', valeur: f(p.t) + ' °C', niveau: n.temperature },\n        { label: 'Humidité', valeur: f(p.h) + ' %', niveau: n.humidite },\n        { label: 'CO2', valeur: f(p.co2) + ' ppm', niveau: n.co2 }\n      ]\n    }\n  }\n}\n</script>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 620,
+    "y": 150,
+    "wires": [
+      [
+        "d_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "d_card4",
+    "type": "ui-template",
+    "z": "tab4",
+    "group": "d_g_salles",
+    "name": "Carte amphi1",
+    "order": 4,
+    "width": 4,
+    "height": 0,
+    "head": "",
+    "format": "\n<template>\n  <div v-if=\"msg && msg.payload\" style=\"width:100%\">\n    <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px\">\n      <div>\n        <div style=\"font-size:1.2em;font-weight:600\">{{ msg.payload.nom }}</div>\n        <div style=\"opacity:.6;font-size:.8em\">{{ msg.payload.id }} - mesure de {{ msg.payload.heure || '?' }} UTC</div>\n      </div>\n      <v-chip :color=\"couleur(msg.payload.etat)\" label><strong>{{ (msg.payload.etat || 'inconnu').toUpperCase() }}</strong></v-chip>\n    </div>\n    <div style=\"display:flex;gap:8px;margin-bottom:10px\">\n      <div v-for=\"m in mesures()\" :key=\"m.label\" :style=\"{flex:1,border:'1px solid #d9d9e0',borderRadius:'6px',padding:'6px',textAlign:'center',background:fond(m.niveau)}\">\n        <div style=\"font-size:.75em;opacity:.7\">{{ m.label }}</div>\n        <div style=\"font-size:1.3em;font-weight:600\">{{ m.valeur }}</div>\n      </div>\n    </div>\n    <div style=\"margin-bottom:10px\">\n      Ventilation :\n      <v-chip size=\"small\" label :color=\"msg.payload.vent === 'ON' ? 'blue' : 'grey'\"><strong>{{ msg.payload.vent || '?' }}</strong></v-chip>\n      <span style=\"margin-left:8px;opacity:.7;font-size:.85em\">mode {{ msg.payload.mode }}</span>\n    </div>\n    <div style=\"display:flex;gap:6px;flex-wrap:wrap\">\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'auto' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'auto' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'auto'})\">Auto</v-btn>\n      <v-btn size=\"small\" :color=\"msg.payload.mode === 'manuel' ? 'primary' : undefined\" :variant=\"msg.payload.mode === 'manuel' ? 'flat' : 'outlined'\" @click=\"send({topic:'mode', salle: msg.payload.id, payload:'manuel'})\">Manuel</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'ON'})\">Ventilation ON</v-btn>\n      <v-btn size=\"small\" variant=\"outlined\" :disabled=\"msg.payload.mode !== 'manuel'\" @click=\"send({topic:'commande', salle: msg.payload.id, payload:'OFF'})\">Ventilation OFF</v-btn>\n    </div>\n  </div>\n  <div v-else style=\"opacity:.6\">En attente des données...</div>\n</template>\n\n<script>\nexport default {\n  methods: {\n    couleur(e) { return e === 'normal' ? 'green' : e === 'attention' ? 'orange' : e === 'critique' ? 'red' : 'grey' },\n    fond(n) { return n === 'critique' ? '#ffebee' : n === 'attention' ? '#fff3e0' : n === 'normal' ? '#e8f5e9' : '#f5f5f5' },\n    mesures() {\n      const p = this.msg.payload, n = p.niveaux || {}\n      const f = v => (v === undefined || v === null) ? '-' : v\n      return [\n        { label: 'Température', valeur: f(p.t) + ' °C', niveau: n.temperature },\n        { label: 'Humidité', valeur: f(p.h) + ' %', niveau: n.humidite },\n        { label: 'CO2', valeur: f(p.co2) + ' ppm', niveau: n.co2 }\n      ]\n    }\n  }\n}\n</script>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 620,
+    "y": 190,
+    "wires": [
+      [
+        "d_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "d_cmd",
+    "type": "function",
+    "z": "tab4",
+    "name": "Actions de l'opérateur",
+    "func": "\n// Actions de l'opérateur -> MQTT. Sortie 1 : mode (conservé). Sortie 2 : commande de ventilation.\nconst salle = msg.salle;\nif (![\"salle1\", \"bureau1\", \"labo1\", \"amphi1\"].includes(salle)) return [null, null];\n\nif (msg.topic === \"mode\" && (msg.payload === \"auto\" || msg.payload === \"manuel\")) {\n    return [{ topic: \"plateforme/\" + salle + \"/mode\", payload: { id: salle, mode: msg.payload, timestamp: new Date().toISOString() } }, null];\n}\nif (msg.topic === \"commande\" && (msg.payload === \"ON\" || msg.payload === \"OFF\")) {\n    const etat = flow.get(\"ui_\" + salle) || {};\n    if (etat.mode !== \"manuel\") return [null, null];     // commande manuelle refusée en mode automatique\n    return [null, { topic: \"plateforme/\" + salle + \"/ventilation/commande\", payload: { id: salle, timestamp: new Date().toISOString(), action: msg.payload, source: \"manuel\" } }];\n}\nreturn [null, null];\n",
+    "outputs": 2,
+    "x": 870,
+    "y": 110,
+    "wires": [
+      [
+        "d_out_mode"
+      ],
+      [
+        "d_out_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "d_out_mode",
+    "type": "mqtt out",
+    "z": "tab4",
+    "name": "mode (conservé)",
+    "topic": "",
+    "qos": "1",
+    "retain": "true",
+    "broker": "broker_application",
+    "x": 1090,
+    "y": 90,
+    "wires": []
+  },
+  {
+    "id": "d_out_cmd",
+    "type": "mqtt out",
+    "z": "tab4",
+    "name": "commande",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "broker": "broker_application",
+    "x": 1070,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "d_c2",
+    "type": "comment",
+    "z": "tab4",
+    "name": "Courbes et alertes",
+    "info": "",
+    "x": 150,
+    "y": 230,
+    "wires": []
+  },
+  {
+    "id": "d_courbes",
+    "type": "function",
+    "z": "tab4",
+    "name": "Séparer les séries",
+    "func": "if (!msg.topic.endsWith('/mesures')) return null;\n\n// Une série par salle : sortie 1 = CO2, sortie 2 = température\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\nconst salle = msg.topic.split(\"/\")[1];\nreturn [{ topic: salle, payload: d.co2 }, { topic: salle, payload: d.temperature }];\n",
+    "outputs": 2,
+    "x": 370,
+    "y": 280,
+    "wires": [
+      [
+        "d_ch_co2"
+      ],
+      [
+        "d_ch_temp"
+      ]
+    ]
+  },
+  {
+    "id": "d_ch_co2",
+    "type": "ui-chart",
+    "z": "tab4",
+    "group": "d_g_courbes",
+    "name": "",
+    "label": "CO2 (ppm)",
+    "order": 1,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "{HH}:{mm}:{ss}",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "false",
+    "pointRadius": 0,
+    "showLegend": true,
+    "removeOlder": 30,
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 7,
+    "className": "",
+    "interpolation": "linear",
+    "x": 800,
+    "y": 260,
+    "wires": []
+  },
+  {
+    "id": "d_ch_temp",
+    "type": "ui-chart",
+    "z": "tab4",
+    "group": "d_g_courbes",
+    "name": "",
+    "label": "Température (°C)",
+    "order": 2,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "{HH}:{mm}:{ss}",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "false",
+    "pointRadius": 0,
+    "showLegend": true,
+    "removeOlder": 30,
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 7,
+    "className": "",
+    "interpolation": "linear",
+    "x": 800,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "d_alert_f",
+    "type": "function",
+    "z": "tab4",
+    "name": "Dernières alertes",
+    "func": "if (msg.topic !== 'plateforme/alertes') return null;\n\nlet d;\ntry { d = JSON.parse(msg.payload.toString()); } catch (e) { return null; }\nconst liste = flow.get(\"alertes_ui\") || [];\nliste.unshift({ heure: String(d.timestamp || \"\").substring(11, 19), salle: d.salle, niveau: d.niveau, message: d.message });\nconst gardees = liste.slice(0, 8);\nflow.set(\"alertes_ui\", gardees);\nreturn { payload: gardees };\n",
+    "outputs": 1,
+    "x": 370,
+    "y": 380,
+    "wires": [
+      [
+        "d_alert_t"
+      ]
+    ]
+  },
+  {
+    "id": "d_alert_t",
+    "type": "ui-template",
+    "z": "tab4",
+    "group": "d_g_alertes",
+    "name": "Alertes",
+    "order": 1,
+    "width": 12,
+    "height": 0,
+    "head": "",
+    "format": "\n<template>\n  <div style=\"width:100%\">\n    <div v-if=\"!msg || !msg.payload || msg.payload.length === 0\" style=\"opacity:.6\">Aucune alerte pour le moment.</div>\n    <table v-else style=\"width:100%;border-collapse:collapse\">\n      <thead><tr style=\"text-align:left;border-bottom:1px solid #d9d9e0\"><th style=\"padding:4px\">Heure (UTC)</th><th>Salle</th><th>Niveau</th><th>Message</th></tr></thead>\n      <tbody>\n        <tr v-for=\"(a, i) in msg.payload\" :key=\"i\" style=\"border-bottom:1px solid #eee\">\n          <td style=\"padding:4px\">{{ a.heure }}</td>\n          <td>{{ a.salle }}</td>\n          <td><v-chip size=\"x-small\" label :color=\"a.niveau === 'critique' ? 'red' : 'green'\">{{ a.niveau }}</v-chip></td>\n          <td>{{ a.message }}</td>\n        </tr>\n      </tbody>\n    </table>\n  </div>\n</template>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 620,
+    "y": 380,
+    "wires": [
+      []
+    ]
+  }
+]
